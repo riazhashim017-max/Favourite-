@@ -1,0 +1,278 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Head Choice Game V3</title>
+<style>
+:root{--bg:#070812;--card:#11152a;--muted:#aeb6d0;--pink:#ff3e9e;--blue:#5b7cff}
+*{box-sizing:border-box}body{margin:0;background:radial-gradient(circle at 50% 0,#1a1735,#070812 55%);color:#fff;font-family:Arial,sans-serif}
+.app{width:min(500px,100%);margin:auto;min-height:100vh;padding:16px}
+h1{text-align:center;margin:10px 0 6px;font-size:28px}.sub{text-align:center;color:var(--muted);line-height:1.45}
+.card{background:#ffffff09;border:1px solid #ffffff18;border-radius:24px;padding:16px;backdrop-filter:blur(12px)}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+input{width:100%;padding:13px;border-radius:12px;border:1px solid #ffffff20;background:#080a13;color:#fff;font-size:16px;outline:0}
+input:focus{border-color:#8874ff}
+button{width:100%;padding:15px;margin-top:15px;border:0;border-radius:14px;background:linear-gradient(90deg,#6858ff,#ff3d9e);color:#fff;font-size:16px;font-weight:800}
+button:disabled{opacity:.5}
+.message{margin-top:12px;padding:12px;border-radius:13px;background:#ffffff08;color:#b8c0da;font-size:13px;line-height:1.55}
+.message.error{background:#431724;color:#ffd7e2}
+.message.ok{background:#12351f;color:#c9ffda}
+.hidden{display:none!important}
+
+/* game */
+.game{height:670px;position:relative;margin-top:8px}
+video{position:absolute;top:85px;left:0;width:100%;height:515px;object-fit:cover;border-radius:30px;background:#02030a;transform:scaleX(-1)}
+.guide{position:absolute;z-index:2;top:115px;left:50%;transform:translateX(-50%);width:180px;height:240px;border:2px dashed #fff8;border-radius:50%;pointer-events:none}
+.choice{position:absolute;top:12px;width:132px;text-align:center;z-index:5}
+.left{left:0}.right{right:0}
+.circle{width:82px;height:82px;margin:auto;border-radius:50%;display:flex;align-items:center;justify-content:center;background:#151a35;border:3px solid #ffffff55;box-shadow:0 0 24px #000;font-size:28px;transition:.25s}
+.name{margin-top:7px;font-weight:900;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-shadow:0 2px 8px #000}
+.choice.active .circle{transform:scale(1.12);border-color:var(--pink);box-shadow:0 0 32px #ff3e9e99}
+.choice.active .name{color:#ff72bd}
+.status{position:absolute;z-index:6;bottom:12px;left:4%;width:92%;padding:13px;background:#000d;border-radius:16px;text-align:center}
+.status small{display:block;color:#bfc6dc;margin-top:4px}
+.back{background:#ffffff12}
+
+.result{text-align:center;padding:50px 12px}.heart{font-size:70px}.winner{font-size:40px;font-weight:900;color:#ff62b6;margin:15px 0}
+</style>
+</head>
+<body>
+<div class="app">
+
+<section id="setup">
+<h1>❤️ Head Choice Game</h1>
+<p class="sub">Add at least 2 people. You can fill any number up to 10.</p>
+
+<div class="card">
+<div class="grid" id="inputs"></div>
+
+<button id="startBtn">📷 Allow Camera & Start</button>
+<button id="demoBtn" class="back">▶ Start Demo Mode</button>
+
+<div id="message" class="message">
+Tap <b>Allow Camera & Start</b>, then choose <b>Allow</b> when your browser asks for camera access.
+</div>
+</div>
+</section>
+
+<section id="game" class="hidden">
+<h1>Choose ❤️</h1>
+<div class="game">
+  <div class="choice left" id="leftChoice">
+    <div class="circle">👤</div><div class="name" id="leftName"></div>
+  </div>
+  <div class="choice right" id="rightChoice">
+    <div class="circle">👤</div><div class="name" id="rightName"></div>
+  </div>
+
+  <video id="video" autoplay muted playsinline></video>
+  <div class="guide"></div>
+
+  <div class="status">
+    <b id="status">Camera starting…</b>
+    <small>Move your head left or right to choose</small>
+  </div>
+</div>
+</section>
+
+<section id="result" class="hidden result">
+<div class="heart">❤️</div>
+<h1>Your Most Loved Person</h1>
+<div class="winner" id="winner"></div>
+<p class="sub">Thanks for playing!</p>
+<button onclick="location.reload()">Play Again</button>
+</section>
+
+</div>
+
+<script>
+/* Create exactly 10 optional name boxes. */
+const inputs=document.getElementById("inputs");
+for(let i=1;i<=10;i++){
+  const input=document.createElement("input");
+  input.id="p"+i;
+  input.placeholder="Person "+i;
+  input.autocomplete="off";
+  input.maxLength=24;
+  inputs.appendChild(input);
+}
+
+let people=[],left="",right="",queue=[];
+let leftScore=0,rightScore=0,locked=false,stream=null;
+let demo=false, lastX=null, lastTime=0;
+
+/* Browser camera permission */
+async function getCamera(){
+  if(!window.isSecureContext){
+    throw new Error("Camera requires HTTPS or localhost. A normal file opened from Downloads may be blocked by the browser.");
+  }
+  if(!navigator.mediaDevices?.getUserMedia){
+    throw new Error("Camera API is not available in this browser.");
+  }
+  return await navigator.mediaDevices.getUserMedia({
+    video:{facingMode:{ideal:"user"},width:{ideal:720},height:{ideal:720}},
+    audio:false
+  });
+}
+
+function readPeople(){
+  people=[];
+  for(let i=1;i<=10;i++){
+    const v=document.getElementById("p"+i).value.trim();
+    if(v) people.push(v);
+  }
+  if(people.length<2) throw new Error("Please enter at least 2 names.");
+  left=people[0]; right=people[1]; queue=people.slice(2);
+}
+
+function render(){
+  document.getElementById("leftName").textContent=left;
+  document.getElementById("rightName").textContent=right;
+}
+
+function choose(side){
+  if(locked)return;
+  locked=true;
+
+  if(side==="left"){
+    leftScore++;
+    if(queue.length) right=queue.shift();
+    else return finish();
+  }else{
+    rightScore++;
+    if(queue.length) left=queue.shift();
+    else return finish();
+  }
+
+  render();
+  document.getElementById("status").textContent="Selected! Next choice…";
+
+  const el=document.getElementById(side+"Choice");
+  el.classList.add("active");
+  setTimeout(()=>el.classList.remove("active"),500);
+  setTimeout(()=>{locked=false},850);
+}
+
+function finish(){
+  const winner=leftScore>=rightScore?left:right;
+  if(stream) stream.getTracks().forEach(t=>t.stop());
+  document.getElementById("game").classList.add("hidden");
+  document.getElementById("result").classList.remove("hidden");
+  document.getElementById("winner").textContent=winner;
+}
+
+/*
+  Movement detector:
+  1) Uses native FaceDetector when a browser provides it.
+  2) If native FaceDetector is unavailable, the demo still runs.
+  Production app recommendation: replace this detector with MediaPipe Face Landmarker.
+*/
+async function startTracking(){
+  const video=document.getElementById("video");
+  const canvas=document.createElement("canvas");
+  canvas.width=180;canvas.height=120;
+  const ctx=canvas.getContext("2d",{willReadFrequently:true});
+  let detector=null;
+
+  if("FaceDetector" in window){
+    try{detector=new FaceDetector({fastMode:true,maxDetectedFaces:1})}catch(e){}
+  }
+
+  async function loop(){
+    if(!video.srcObject && !demo)return;
+
+    if(video.readyState>=2 && !demo){
+      let x=null;
+
+      if(detector){
+        try{
+          const faces=await detector.detect(video);
+          if(faces.length){
+            const b=faces[0].boundingBox;
+            x=b.x+b.width/2;
+            document.getElementById("status").textContent="Face detected ✓";
+          }
+        }catch(e){}
+      }
+
+      /* fallback visual estimator */
+      if(x===null){
+        ctx.save();
+        ctx.translate(canvas.width,0);ctx.scale(-1,1);
+        ctx.drawImage(video,0,0,canvas.width,canvas.height);
+        ctx.restore();
+
+        const d=ctx.getImageData(0,0,canvas.width,canvas.height).data;
+        let sx=0,n=0;
+        for(let i=0;i<d.length;i+=20){
+          const b=(d[i]+d[i+1]+d[i+2])/3;
+          if(b>145){sx+=((i/4)%canvas.width);n++}
+        }
+        if(n)x=sx/n;
+        document.getElementById("status").textContent="Tracking…";
+      }
+
+      if(x!==null && lastX!==null && performance.now()-lastTime>1050){
+        const dx=x-lastX;
+        if(Math.abs(dx)>18){
+          choose(dx<0?"left":"right");
+          lastTime=performance.now();
+        }
+      }
+      lastX=x;
+    }
+
+    requestAnimationFrame(loop);
+  }
+  loop();
+}
+
+function showGame(){
+  document.getElementById("setup").classList.add("hidden");
+  document.getElementById("game").classList.remove("hidden");
+  render();
+  startTracking();
+}
+
+document.getElementById("startBtn").onclick=async()=>{
+  const btn=document.getElementById("startBtn");
+  btn.disabled=true;
+  const message=document.getElementById("message");
+  message.className="message";
+  message.textContent="Requesting camera permission…";
+
+  try{
+    readPeople();
+    stream=await getCamera();
+    document.getElementById("video").srcObject=stream;
+    message.className="message ok";
+    message.textContent="Camera permission granted ✓ Starting game…";
+    showGame();
+  }catch(err){
+    btn.disabled=false;
+    message.className="message error";
+    message.innerHTML="❌ "+err.message+
+      "<br><br><b>If you opened the HTML directly from your phone's Files app:</b> host it on HTTPS or open it through localhost. Android browsers often block camera access from file:// pages.";
+  }
+};
+
+/* Demo mode lets you test the selection flow even when camera permission is blocked. */
+document.getElementById("demoBtn").onclick=()=>{
+  try{
+    readPeople();
+    demo=true;
+    document.getElementById("status").textContent="Demo mode — tap a side to choose";
+    showGame();
+
+    document.getElementById("leftChoice").onclick=()=>choose("left");
+    document.getElementById("rightChoice").onclick=()=>choose("right");
+  }catch(err){
+    const message=document.getElementById("message");
+    message.className="message error";
+    message.textContent="❌ "+err.message;
+  }
+};
+</script>
+</body>
+</html>
